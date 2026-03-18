@@ -1,16 +1,18 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
-import { 
-  UploadCloud, 
-  FileWarning, 
-  Loader2, 
-  CheckCircle2, 
+import {
+  UploadCloud,
+  FileWarning,
+  Loader2,
+  CheckCircle2,
   AlertCircle,
   PlusCircle,
   HardDrive,
-  Info
+  Info,
+  X,
+  RefreshCw
 } from 'lucide-react';
 import { handleFileUpload, getMemoryUsageStats, clearAllData, getUploadedFilesMetadata } from '@/utils/webStorageService';
 import { processInstagramData, analyzeCSVFile } from '@/utils/webDataProcessor';
@@ -18,376 +20,232 @@ import { useColumnMapper } from './useColumnMapper';
 import { MemoryIndicator } from '../MemoryIndicator/MemoryIndicator';
 import { calculateMemoryWithNewFile } from '@/utils/memoryUtils';
 
+const FILE_STATUS = {
+  PENDING: 'pending',
+  PROCESSING: 'processing',
+  SUCCESS: 'success',
+  ERROR: 'error'
+};
+
 export function FileUploader({ onDataProcessed, onCancel, existingData = null, isNewAnalysis = false }) {
-  const [file, setFile] = useState(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [duplicateStats, setDuplicateStats] = useState(null);
-  const [showSuccessMessage, setShowSuccessMessage] = useState(false);
-  const [validationResult, setValidationResult] = useState(null);
-  const [csvContent, setCsvContent] = useState(null);
-  const [fileAnalysis, setFileAnalysis] = useState(null);
+  const [files, setFiles] = useState([]); // Array of { file, status, error, analysis, result }
+  const [isDragging, setIsDragging] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [batchResult, setBatchResult] = useState(null); // { succeeded, failed, total }
   const [memoryUsage, setMemoryUsage] = useState(null);
   const [memoryCheck, setMemoryCheck] = useState({ canAddFile: true, status: 'safe' });
-  const [existingFiles, setExistingFiles] = useState([]);
-  const [possibleDuplicate, setPossibleDuplicate] = useState(null);
+  const [existingFilesMetadata, setExistingFilesMetadata] = useState([]);
   const fileInputRef = useRef(null);
-  const { columnMappings, validateColumns, missingColumns } = useColumnMapper();
+  const { columnMappings, validateColumns } = useColumnMapper();
 
-  // Kontrollera minnesanvändning och hämta existerande filer vid montering
   useEffect(() => {
-    const checkMemoryAndFiles = async () => {
+    const init = async () => {
       try {
         const stats = await getMemoryUsageStats();
         setMemoryUsage(stats);
-        
-        // Hämta befintliga filer för att kontrollera dubletter
-        const files = await getUploadedFilesMetadata();
-        setExistingFiles(files);
-      } catch (error) {
-        console.error('Fel vid kontroll av minnesanvändning eller filmetadata:', error);
+        const existing = await getUploadedFilesMetadata();
+        setExistingFilesMetadata(existing);
+      } catch (err) {
+        console.error('Fel vid init:', err);
       }
     };
-    
-    checkMemoryAndFiles();
+    init();
   }, []);
 
-  // Kontrollera om filen redan finns
-  const checkIfDuplicate = (selectedFile) => {
-    if (!selectedFile || !existingFiles || existingFiles.length === 0) return false;
-    
-    const fileName = selectedFile.name;
-    const duplicate = existingFiles.find(f => f.originalFileName === fileName);
-    
-    return duplicate;
+  const isDuplicateFile = (file) => {
+    if (!existingFilesMetadata || existingFilesMetadata.length === 0) return false;
+    return existingFilesMetadata.find(f => f.originalFileName === file.name) || null;
   };
 
-  const handleFileChange = async (event) => {
-    const selectedFile = event.target.files[0];
-    if (selectedFile) {
-      // Kontrollera om filen redan finns uppladdad
-      const duplicate = checkIfDuplicate(selectedFile);
-      if (duplicate && !isNewAnalysis) {
-        setPossibleDuplicate({
-          file: selectedFile,
-          existingFile: duplicate
-        });
-        return;
-      }
-      
-      setFile(selectedFile);
-      setError(null);
-      setValidationResult(null);
-      setCsvContent(null);
-      setPossibleDuplicate(null);
-      
-      // Analysera filen för minneshantering
-      try {
-        setIsLoading(true);
-        
-        // Läs filinnehållet
-        const content = await handleFileUpload(selectedFile);
-        
-        // Analysera CSV-innehållet
-        const analysis = await analyzeCSVFile(content);
-        setFileAnalysis(analysis);
-        
-        // Kontrollera om det finns tillräckligt med minne
-        if (memoryUsage) {
-          const projection = calculateMemoryWithNewFile(analysis, memoryUsage);
-          setMemoryCheck(projection);
-          
-          if (projection.status === 'critical') {
-            setError('Varning: Minnesanvändningen kommer vara kritisk om denna fil läses in. Rensa data först.');
-          }
+  const addFiles = useCallback(async (newFiles) => {
+    const csvFiles = Array.from(newFiles).filter(
+      f => f.type === 'text/csv' || f.name.endsWith('.csv')
+    );
+    if (csvFiles.length === 0) return;
+
+    const fileEntries = csvFiles.map(file => ({
+      id: `${file.name}-${Date.now()}-${Math.random()}`,
+      file,
+      status: FILE_STATUS.PENDING,
+      error: null,
+      analysis: null,
+      result: null,
+      duplicateInfo: !isNewAnalysis ? isDuplicateFile(file) : null
+    }));
+
+    // Analyze files for memory projection
+    const analyzedEntries = await Promise.all(
+      fileEntries.map(async entry => {
+        try {
+          const content = await handleFileUpload(entry.file);
+          const analysis = await analyzeCSVFile(content);
+          return { ...entry, analysis, _content: content };
+        } catch {
+          return entry;
         }
-        
-        setIsLoading(false);
-      } catch (error) {
-        console.error('Fel vid filanalys:', error);
-        setIsLoading(false);
-      }
+      })
+    );
+
+    setFiles(prev => [...prev, ...analyzedEntries]);
+
+    // Update memory check with first file's analysis
+    if (analyzedEntries[0]?.analysis && memoryUsage) {
+      const projection = calculateMemoryWithNewFile(analyzedEntries[0].analysis, memoryUsage);
+      setMemoryCheck(projection);
+    }
+  }, [existingFilesMetadata, isNewAnalysis, memoryUsage]);
+
+  const handleFileInputChange = (event) => {
+    if (event.target.files && event.target.files.length > 0) {
+      addFiles(event.target.files);
+      event.target.value = '';
     }
   };
 
   const handleDragOver = (event) => {
     event.preventDefault();
     event.stopPropagation();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (event) => {
+    event.preventDefault();
+    setIsDragging(false);
   };
 
   const handleDrop = (event) => {
     event.preventDefault();
     event.stopPropagation();
-    
+    setIsDragging(false);
     if (event.dataTransfer.files && event.dataTransfer.files.length > 0) {
-      const droppedFile = event.dataTransfer.files[0];
-      if (droppedFile.type === 'text/csv' || droppedFile.name.endsWith('.csv')) {
-        // Simulera filvalshändelse genom att anropa handleFileChange med ett objekt
-        handleFileChange({ target: { files: [droppedFile] } });
-      } else {
-        setError('Endast CSV-filer stöds');
-      }
+      addFiles(event.dataTransfer.files);
     }
   };
 
-  const handleBrowseClick = () => {
-    fileInputRef.current.click();
+  const removeFile = (id) => {
+    setFiles(prev => prev.filter(f => f.id !== id));
   };
 
-  const processData = async (content) => {
+  const clearAll = () => {
+    setFiles([]);
+    setBatchResult(null);
+  };
+
+  const retryFailed = () => {
+    setFiles(prev => prev.map(f =>
+      f.status === FILE_STATUS.ERROR ? { ...f, status: FILE_STATUS.PENDING, error: null } : f
+    ));
+    setBatchResult(null);
+  };
+
+  const processSingleFile = async (entry, shouldMerge, isFirst) => {
     try {
-      setIsLoading(true);
-
-      // Om det är en ny analys, rensa först befintlig data
-      if (isNewAnalysis) {
-        try {
-          await clearAllData();
-          console.log('Tidigare data rensad för ny analys');
-        } catch (clearError) {
-          console.error('Fel vid rensning av data för ny analys:', clearError);
-          // Fortsätt ändå
-        }
+      // Read content if not already cached
+      let content = entry._content;
+      if (!content) {
+        content = await handleFileUpload(entry.file);
       }
 
-      // Använd befintlig data-parameter för att bestämma om vi ska slå samman med befintlig data
-      // Vi gör sammanslagning om:
-      // 1. existingData är inte null OCH
-      // 2. det inte är en ny analys
-      const shouldMergeWithExisting = existingData && !isNewAnalysis;
-      
-      // Bearbeta data med rätt flagga för sammanslagning
-      const processedData = await processInstagramData(
-        content, 
-        columnMappings, 
-        shouldMergeWithExisting,
-        file ? file.name : 'Instagram CSV' // Skicka filnamnet för att spara i metadata
-      );
-      
-      if (processedData.meta?.stats?.duplicates > 0) {
-        setDuplicateStats({
-          duplicates: processedData.meta.stats.duplicates,
-          totalRows: processedData.meta.stats.totalRows || processedData.rows.length + processedData.meta.stats.duplicates
-        });
-      }
-      
-      setShowSuccessMessage(true);
-      setTimeout(() => {
-        setShowSuccessMessage(false);
-        
-        // Inkludera filnamnet i metadata
-        if (file && processedData.meta) {
-          processedData.meta.filename = file.name;
-        }
-        
-        onDataProcessed(processedData);
-      }, 1500);
-    } catch (err) {
-      console.error('Fel vid bearbetning:', err);
-      setError(`Fel vid bearbetning: ${err.message}`);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleProcessFile = async () => {
-    if (!file) {
-      setError('Ingen fil vald');
-      return;
-    }
-
-    // Kontrollera om minnesanvändningen är kritisk
-    if (!isNewAnalysis && memoryCheck && memoryCheck.status === 'critical' && !memoryCheck.canAddFile) {
-      setError('Kan inte lägga till mer data: Minnesanvändningen skulle bli för hög. Rensa befintlig data först.');
-      return;
-    }
-
-    setIsLoading(true);
-    setError(null);
-    setDuplicateStats(null);
-    setValidationResult(null);
-
-    try {
-      // Läs filinnehållet med Web File API
-      const content = await handleFileUpload(file);
-      setCsvContent(content);
-      
-      // Validera kolumner först
-      let validation;
-      try {
-        validation = validateColumns(content);
-        setValidationResult(validation || { isValid: false, missing: [] });
-      } catch (validationError) {
-        console.error("Validation error:", validationError);
-        setValidationResult({ isValid: false, missing: [] });
-        setError(`Validering misslyckades: ${validationError.message}`);
-        setIsLoading(false);
-        return;
-      }
-      
-      // Säkerställ att validation finns och att missing-egenskapen är en array
-      if (!validation || !validation.missing || !Array.isArray(validation.missing)) {
-        console.warn("Ogiltig validation-struktur:", validation);
-        validation = { isValid: false, missing: [] };
-        setValidationResult(validation);
-      }
-      
+      // Validate columns
+      const validation = validateColumns(content);
       if (!validation.isValid && validation.missing && validation.missing.length > 0) {
-        console.log("Validation failed:", validation);
-        setIsLoading(false);
-        return;
+        // Warn but continue (soft validation)
+        console.warn('Saknade kolumner:', validation.missing.map(m => m.original).join(', '));
       }
 
-      // Om valideringen lyckas, fortsätt med bearbetning
-      await processData(content);
-      
+      // If new analysis and first file, clear existing data first
+      if (isNewAnalysis && isFirst) {
+        await clearAllData();
+      }
+
+      const processedData = await processInstagramData(
+        content,
+        columnMappings,
+        shouldMerge,
+        entry.file.name
+      );
+
+      return { success: true, data: processedData };
     } catch (err) {
-      console.error('Fel vid bearbetning:', err);
-      setError(`Fel vid bearbetning: ${err.message}`);
-      setIsLoading(false);
+      console.error('Fel vid bearbetning av fil:', entry.file.name, err);
+      return { success: false, error: err.message };
     }
   };
 
-  const handleContinueAnyway = async () => {
-    if (!csvContent) {
-      console.error('CSV-innehåll saknas för fortsätt ändå');
-      setError('CSV-innehåll saknas. Vänligen försök ladda upp filen igen.');
-      return;
+  const handleProcessFiles = async () => {
+    const pendingFiles = files.filter(f =>
+      f.status === FILE_STATUS.PENDING || f.status === FILE_STATUS.ERROR
+    );
+    if (pendingFiles.length === 0) return;
+
+    setIsProcessing(true);
+    setBatchResult(null);
+
+    let succeeded = 0;
+    let failed = 0;
+    let lastSuccessData = null;
+    let shouldMerge = existingData != null && !isNewAnalysis;
+
+    for (let i = 0; i < pendingFiles.length; i++) {
+      const entry = pendingFiles[i];
+      const isFirst = i === 0;
+
+      // Update status to processing
+      setFiles(prev => prev.map(f =>
+        f.id === entry.id ? { ...f, status: FILE_STATUS.PROCESSING } : f
+      ));
+
+      const result = await processSingleFile(entry, shouldMerge || (i > 0), isFirst);
+
+      if (result.success) {
+        succeeded++;
+        lastSuccessData = result.data;
+        shouldMerge = true; // subsequent files always merge
+        setFiles(prev => prev.map(f =>
+          f.id === entry.id ? { ...f, status: FILE_STATUS.SUCCESS, result: result.data } : f
+        ));
+      } else {
+        failed++;
+        setFiles(prev => prev.map(f =>
+          f.id === entry.id ? { ...f, status: FILE_STATUS.ERROR, error: result.error } : f
+        ));
+      }
     }
 
-    console.log("Continue anyway clicked, processing CSV despite missing columns");
-    await processData(csvContent);
-  };
-  
-  const handleContinueDespiteWarning = () => {
-    if (possibleDuplicate) {
-      setFile(possibleDuplicate.file);
-      setPossibleDuplicate(null);
-      
-      // Utför filanalys direkt
-      const analyzeUploadedFile = async () => {
-        try {
-          setIsLoading(true);
-          const content = await handleFileUpload(possibleDuplicate.file);
-          const analysis = await analyzeCSVFile(content);
-          setFileAnalysis(analysis);
-          
-          if (memoryUsage) {
-            const projection = calculateMemoryWithNewFile(analysis, memoryUsage);
-            setMemoryCheck(projection);
-          }
-          
-          setIsLoading(false);
-        } catch (error) {
-          console.error('Fel vid filanalys:', error);
-          setIsLoading(false);
-        }
-      };
-      
-      analyzeUploadedFile();
+    const batchRes = { succeeded, failed, total: pendingFiles.length };
+    setBatchResult(batchRes);
+    setIsProcessing(false);
+
+    if (succeeded > 0 && lastSuccessData) {
+      setTimeout(() => {
+        onDataProcessed(lastSuccessData);
+      }, 1500);
     }
-  };
-  
-  const handleCancelDuplicateUpload = () => {
-    setPossibleDuplicate(null);
-    setFile(null);
-    fileInputRef.current.value = '';
   };
 
   const handleMemoryUpdate = (stats) => {
     setMemoryUsage(stats);
-    
-    // Uppdatera minnesprojektion om det finns en fil
-    if (fileAnalysis) {
-      const projection = calculateMemoryWithNewFile(fileAnalysis, stats);
-      setMemoryCheck(projection);
-    }
   };
-  
-  // Visa varning om möjlig dublett
-  if (possibleDuplicate) {
-    return (
-      <div className="space-y-4">
-        <Alert className="bg-yellow-50 border-yellow-200">
-          <Info className="h-4 w-4 text-yellow-600" />
-          <AlertTitle className="text-yellow-800">Möjlig dubblettfil</AlertTitle>
-          <AlertDescription className="text-yellow-700">
-            <p className="mb-2">
-              Det verkar som att du redan har lagt till en fil med samma namn. Är du säker på att du vill fortsätta?
-            </p>
-            <div className="bg-white p-3 rounded-md border border-yellow-300 mb-4">
-              <div className="grid grid-cols-2 gap-2 text-sm">
-                <span className="font-semibold">Ny fil:</span>
-                <span>{possibleDuplicate.file.name}</span>
-                
-                <span className="font-semibold">Befintlig fil:</span>
-                <span>{possibleDuplicate.existingFile.originalFileName}</span>
-                
-                <span className="font-semibold">Uppladdad:</span>
-                <span>{new Date(possibleDuplicate.existingFile.uploadedAt).toLocaleString('sv-SE')}</span>
-              </div>
-            </div>
-            <div className="flex space-x-4">
-              <Button 
-                variant="outline" 
-                onClick={handleCancelDuplicateUpload}
-              >
-                Avbryt
-              </Button>
-              <Button 
-                onClick={handleContinueDespiteWarning}
-              >
-                Fortsätt ändå
-              </Button>
-            </div>
-          </AlertDescription>
-        </Alert>
-      </div>
-    );
-  }
+
+  const pendingCount = files.filter(f => f.status === FILE_STATUS.PENDING).length;
+  const failedCount = files.filter(f => f.status === FILE_STATUS.ERROR).length;
+  const totalMemoryKB = files.reduce((sum, f) => sum + (f.analysis?.fileSizeKB || 0), 0);
 
   return (
     <div className="space-y-4">
-      {/* Minnesindikator som visas om vi lägger till ny data (men inte för ny analys) */}
       {existingData && !isNewAnalysis && (
         <MemoryIndicator onUpdate={handleMemoryUpdate} />
       )}
-      
-      {validationResult && !validationResult.isValid && validationResult.missing && validationResult.missing.length > 0 && (
-        <Alert variant="destructive">
-          <FileWarning className="h-4 w-4" />
-          <AlertTitle>Fel vid validering av CSV</AlertTitle>
-          <AlertDescription>
-            <p>Filen saknar nödvändiga kolumner:</p>
-            <ul className="mt-2 list-disc list-inside">
-              {validationResult.missing.map((col) => (
-                <li key={col.internal || Math.random().toString()}>
-                  <span className="font-semibold">{col.displayName || col.original || 'Okänd kolumn'}</span> (förväntat namn: {col.original || 'N/A'})
-                </li>
-              ))}
-            </ul>
-            <p className="mt-2">
-              Uppdatera kolumnmappningarna via "Hantera kolumnmappningar" om Meta har ändrat kolumnnamnen.
-            </p>
-            <div className="flex space-x-4 mt-4">
-              <Button 
-                variant="default" 
-                onClick={handleContinueAnyway}
-              >
-                Fortsätt ändå
-              </Button>
-            </div>
-          </AlertDescription>
-        </Alert>
-      )}
 
-      {showSuccessMessage && (
-        <Alert className="bg-green-50 border-green-200">
-          <CheckCircle2 className="h-4 w-4 text-green-600" />
-          <AlertTitle className="text-green-800">Bearbetning slutförd</AlertTitle>
-          <AlertDescription className="text-green-700">
-            {duplicateStats && duplicateStats.duplicates > 0 ? 
-              `${duplicateStats.duplicates} dubletter har filtrerats bort av ${duplicateStats.totalRows} rader.` : 
-              "CSV-data har bearbetats framgångsrikt!"}
+      {batchResult && (
+        <Alert className={batchResult.failed === 0 ? 'bg-green-50 border-green-200' : 'bg-yellow-50 border-yellow-200'}>
+          <CheckCircle2 className={`h-4 w-4 ${batchResult.failed === 0 ? 'text-green-600' : 'text-yellow-600'}`} />
+          <AlertTitle className={batchResult.failed === 0 ? 'text-green-800' : 'text-yellow-800'}>
+            Bearbetning klar
+          </AlertTitle>
+          <AlertDescription className={batchResult.failed === 0 ? 'text-green-700' : 'text-yellow-700'}>
+            {batchResult.succeeded} av {batchResult.total} filer bearbetades framgångsrikt.
+            {batchResult.failed > 0 && ` ${batchResult.failed} fil(er) misslyckades.`}
           </AlertDescription>
         </Alert>
       )}
@@ -395,13 +253,12 @@ export function FileUploader({ onDataProcessed, onCancel, existingData = null, i
       <Card>
         <CardHeader className="flex flex-row items-center justify-between pb-2">
           <CardTitle className="text-xl">
-            {isNewAnalysis 
+            {isNewAnalysis
               ? 'Återställ data - Ladda CSV'
-              : existingData 
+              : existingData
                 ? 'Lägg till mer Instagram-statistik'
                 : 'Läs in Instagram-statistik'}
           </CardTitle>
-          
           {existingData && !isNewAnalysis && (
             <div className="text-sm text-muted-foreground flex items-center">
               <HardDrive className="w-4 h-4 mr-1" />
@@ -410,28 +267,6 @@ export function FileUploader({ onDataProcessed, onCancel, existingData = null, i
           )}
         </CardHeader>
         <CardContent>
-          {existingData && !isNewAnalysis && memoryCheck.status === 'critical' && (
-            <Alert variant="destructive" className="mb-4">
-              <AlertCircle className="h-4 w-4" />
-              <AlertTitle>Minnesbegränsning</AlertTitle>
-              <AlertDescription>
-                Systemet har inte tillräckligt med minne för att lägga till mer data. 
-                Rensa befintlig data innan du fortsätter.
-              </AlertDescription>
-            </Alert>
-          )}
-          
-          {existingData && !isNewAnalysis && memoryCheck.status === 'warning' && (
-            <Alert className="mb-4 bg-yellow-50 border-yellow-200">
-              <AlertCircle className="h-4 w-4 text-yellow-600" />
-              <AlertTitle className="text-yellow-800">Minnesvarning</AlertTitle>
-              <AlertDescription className="text-yellow-700">
-                Att lägga till denna fil kommer använda {memoryCheck.projectedPercent}% av tillgängligt minne.
-                Det kan påverka prestandan negativt.
-              </AlertDescription>
-            </Alert>
-          )}
-          
           {isNewAnalysis && (
             <Alert className="mb-4 bg-blue-50 border-blue-200">
               <Info className="h-4 w-4 text-blue-600" />
@@ -441,95 +276,162 @@ export function FileUploader({ onDataProcessed, onCancel, existingData = null, i
               </AlertDescription>
             </Alert>
           )}
-          
-          <div 
+
+          {existingData && !isNewAnalysis && memoryCheck.status === 'critical' && (
+            <Alert variant="destructive" className="mb-4">
+              <AlertCircle className="h-4 w-4" />
+              <AlertTitle>Minnesbegränsning</AlertTitle>
+              <AlertDescription>
+                Systemet har inte tillräckligt med minne för att lägga till mer data.
+                Rensa befintlig data innan du fortsätter.
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {/* Drag and drop area */}
+          <div
             className={`
-              border-2 border-dashed rounded-lg p-12 
-              ${file ? 'border-primary bg-primary/5' : 'border-border'} 
-              text-center cursor-pointer transition-colors
+              border-2 border-dashed rounded-lg p-10 text-center cursor-pointer transition-colors
+              ${isDragging ? 'border-primary bg-primary/10' : files.length > 0 ? 'border-primary bg-primary/5' : 'border-border'}
               ${!isNewAnalysis && memoryCheck.status === 'critical' && !memoryCheck.canAddFile ? 'opacity-50 cursor-not-allowed' : ''}
             `}
             onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
             onDrop={handleDrop}
-            onClick={isNewAnalysis || memoryCheck.canAddFile ? handleBrowseClick : undefined}
+            onClick={() => {
+              if (isNewAnalysis || memoryCheck.canAddFile) {
+                fileInputRef.current?.click();
+              }
+            }}
           >
             <input
               type="file"
               accept=".csv"
+              multiple
               className="hidden"
               ref={fileInputRef}
-              onChange={handleFileChange}
+              onChange={handleFileInputChange}
               disabled={!isNewAnalysis && memoryCheck.status === 'critical' && !memoryCheck.canAddFile}
             />
-            
-            <div className="flex flex-col items-center justify-center space-y-4">
-              {!isNewAnalysis && memoryCheck.status === 'critical' && !memoryCheck.canAddFile ? (
-                <AlertCircle className="w-12 h-12 text-red-500" />
-              ) : file ? (
-                <FileWarning className="w-12 h-12 text-primary" />
-              ) : existingData && !isNewAnalysis ? (
-                <PlusCircle className="w-12 h-12 text-muted-foreground" />
+            <div className="flex flex-col items-center space-y-3">
+              {files.length > 0 ? (
+                <PlusCircle className="w-10 h-10 text-primary" />
               ) : (
-                <UploadCloud className="w-12 h-12 text-muted-foreground" />
+                <UploadCloud className="w-10 h-10 text-muted-foreground" />
               )}
-              
-              <div className="space-y-2">
-                <h3 className="text-lg font-semibold">
-                  {!isNewAnalysis && memoryCheck.status === 'critical' && !memoryCheck.canAddFile 
-                    ? 'Kan inte lägga till mer data - Minnet är fullt' 
-                    : file 
-                      ? file.name
-                      : existingData && !isNewAnalysis
-                        ? 'Släpp CSV-fil här eller klicka för att lägga till mer data' 
-                        : isNewAnalysis
-                          ? 'Släpp CSV-fil här eller klicka för att återställa data'
-                          : 'Släpp CSV-fil här eller klicka för att bläddra'}
+              <div className="space-y-1">
+                <h3 className="text-base font-semibold">
+                  {isDragging
+                    ? 'Släpp filerna här'
+                    : files.length > 0
+                      ? 'Lägg till fler filer'
+                      : 'Släpp CSV-filer här eller klicka för att bläddra'}
                 </h3>
-                <p className="text-sm text-muted-foreground max-w-xs mx-auto">
-                  {!isNewAnalysis && memoryCheck.status === 'critical' && !memoryCheck.canAddFile 
-                    ? 'Du behöver rensa befintlig data innan du kan lägga till mer' 
-                    : isNewAnalysis
-                      ? 'Ladda upp en CSV-fil med Instagram-statistik för att återställa data. Befintlig data kommer tas bort.'
-                      : 'Ladda upp en CSV-fil med Instagram-statistik. Denna data behandlas endast i din webbläsare och skickas inte till någon server.'}
+                <p className="text-sm text-muted-foreground">
+                  Du kan välja flera CSV-filer samtidigt. Data behandlas lokalt i din webbläsare.
                 </p>
-                
-                {file && fileAnalysis && (
-                  <div className="mt-2 text-sm text-primary">
-                    <p>Filen innehåller {fileAnalysis.rows} rader och {fileAnalysis.columns} kolumner</p>
-                    <p>Filstorlek: {(fileAnalysis.fileSize / 1024).toFixed(0)} KB</p>
-                  </div>
+                {totalMemoryKB > 0 && (
+                  <p className="text-sm text-primary">
+                    Totalt: {totalMemoryKB} KB från {files.length} fil{files.length !== 1 ? 'er' : ''}
+                  </p>
                 )}
               </div>
             </div>
           </div>
 
-          {error && (
-            <Alert variant="destructive" className="mt-4">
-              <AlertCircle className="h-4 w-4" />
-              <AlertTitle>Fel vid inläsning</AlertTitle>
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
+          {/* File list */}
+          {files.length > 0 && (
+            <div className="mt-4 space-y-2">
+              <div className="flex justify-between items-center mb-2">
+                <span className="text-sm font-medium">
+                  {files.length} fil{files.length !== 1 ? 'er' : ''} valda
+                </span>
+                <div className="flex space-x-2">
+                  {failedCount > 0 && (
+                    <Button variant="outline" size="sm" onClick={retryFailed}>
+                      <RefreshCw className="w-3 h-3 mr-1" />
+                      Försök igen med misslyckade ({failedCount})
+                    </Button>
+                  )}
+                  <Button variant="outline" size="sm" onClick={clearAll} disabled={isProcessing}>
+                    Rensa alla
+                  </Button>
+                </div>
+              </div>
+
+              {files.map(entry => (
+                <div
+                  key={entry.id}
+                  className={`flex items-center justify-between p-3 rounded-md border text-sm ${
+                    entry.status === FILE_STATUS.SUCCESS ? 'bg-green-50 border-green-200' :
+                    entry.status === FILE_STATUS.ERROR ? 'bg-red-50 border-red-200' :
+                    entry.status === FILE_STATUS.PROCESSING ? 'bg-blue-50 border-blue-200' :
+                    'bg-gray-50 border-gray-200'
+                  }`}
+                >
+                  <div className="flex items-center space-x-2 flex-1 min-w-0">
+                    {entry.status === FILE_STATUS.PROCESSING && (
+                      <Loader2 className="w-4 h-4 animate-spin text-blue-500 flex-shrink-0" />
+                    )}
+                    {entry.status === FILE_STATUS.SUCCESS && (
+                      <CheckCircle2 className="w-4 h-4 text-green-500 flex-shrink-0" />
+                    )}
+                    {entry.status === FILE_STATUS.ERROR && (
+                      <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0" />
+                    )}
+                    {entry.status === FILE_STATUS.PENDING && (
+                      <FileWarning className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                    )}
+                    <div className="min-w-0">
+                      <p className="font-medium truncate">{entry.file.name}</p>
+                      {entry.analysis && (
+                        <p className="text-xs text-muted-foreground">
+                          {entry.analysis.rows} rader · {entry.analysis.fileSizeKB} KB
+                        </p>
+                      )}
+                      {entry.duplicateInfo && entry.status === FILE_STATUS.PENDING && (
+                        <p className="text-xs text-yellow-600">Möjlig dublett – filen verkar redan vara uppladdad</p>
+                      )}
+                      {entry.error && (
+                        <p className="text-xs text-red-600">{entry.error}</p>
+                      )}
+                    </div>
+                  </div>
+                  {entry.status !== FILE_STATUS.PROCESSING && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="flex-shrink-0 h-6 w-6 p-0"
+                      onClick={() => removeFile(entry.id)}
+                      disabled={isProcessing}
+                    >
+                      <X className="w-3 h-3" />
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
           )}
 
           <div className="mt-4 flex justify-end space-x-2">
-            <Button variant="outline" onClick={onCancel} disabled={isLoading}>
+            <Button variant="outline" onClick={onCancel} disabled={isProcessing}>
               Avbryt
             </Button>
-            <Button 
-              onClick={handleProcessFile}
-              disabled={!file || isLoading || (!isNewAnalysis && memoryCheck.status === 'critical' && !memoryCheck.canAddFile)}
-              className="min-w-[100px]"
+            <Button
+              onClick={handleProcessFiles}
+              disabled={pendingCount === 0 || isProcessing || (!isNewAnalysis && memoryCheck.status === 'critical' && !memoryCheck.canAddFile)}
+              className="min-w-[120px]"
             >
-              {isLoading ? (
+              {isProcessing ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                   Bearbetar...
                 </>
-              ) : isNewAnalysis 
-                  ? "Återställ data" 
-                  : existingData 
-                    ? "Lägg till data"
-                    : "Bearbeta"}
+              ) : isNewAnalysis
+                  ? 'Återställ data'
+                  : existingData
+                    ? `Lägg till ${pendingCount > 0 ? pendingCount + ' fil' + (pendingCount !== 1 ? 'er' : '') : 'data'}`
+                    : `Bearbeta ${pendingCount > 0 ? pendingCount + ' fil' + (pendingCount !== 1 ? 'er' : '') : ''}`}
             </Button>
           </div>
         </CardContent>

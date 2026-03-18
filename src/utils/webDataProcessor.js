@@ -10,8 +10,7 @@ import {
   getAccountViewData, 
   getPostViewData
 } from './webStorageService';
-import { DEFAULT_MAPPINGS } from '../renderer/components/ColumnMappingEditor/columnMappingService';
-import { getValue, normalizeText } from '../renderer/components/ColumnMappingEditor/columnMappingService';
+import { COLUMN_MAPPINGS as DEFAULT_MAPPINGS, getValue, normalizeText } from './columnConfig';
 
 // Summeringsbara värden för "Per konto"-vy
 const SUMMARIZABLE_COLUMNS = Object.values(DEFAULT_MAPPINGS).filter(col => [

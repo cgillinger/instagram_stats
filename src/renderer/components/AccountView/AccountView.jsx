@@ -4,12 +4,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { ArrowUpDown, ArrowUp, ArrowDown, ChevronLeft, ChevronRight, FileDown, FileSpreadsheet, Calculator, ExternalLink, Copy, Check } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Button } from '../ui/button';
-import { 
-  readColumnMappings, 
+import {
   getValue,
   formatValue,
-  DISPLAY_NAMES 
-} from '../ColumnMappingEditor/columnMappingService';
+  DISPLAY_NAMES
+} from '@/utils/columnConfig';
 
 // Importera BARA för att kunna generera korrekta exportfilnamn, men använd inte för visningsnamn
 import { ACCOUNT_VIEW_FIELDS } from '@/utils/dataProcessing';
@@ -103,7 +102,7 @@ const PAGE_SIZE_OPTIONS = [
 ];
 
 // Funktion för att summera värden per konto (synkron version)
-const summarizeByAccount = (data, selectedFields, columnMappings) => {
+const summarizeByAccount = (data, selectedFields) => {
   if (!Array.isArray(data) || data.length === 0 || !selectedFields) {
     return [];
   }
@@ -250,26 +249,12 @@ const AccountView = ({ data, selectedFields }) => {
   const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [columnMappings, setColumnMappings] = useState({});
   const [summaryData, setSummaryData] = useState([]);
   const [totalSummary, setTotalSummary] = useState({});
   const [isLoading, setIsLoading] = useState(true);
   const [copyStatus, setCopyStatus] = useState({ field: null, copied: false });
 
-  // Ladda kolumnmappningar när komponenten monteras
-  useEffect(() => {
-    const loadMappings = async () => {
-      try {
-        const mappings = await readColumnMappings();
-        setColumnMappings(mappings);
-      } catch (error) {
-        console.error('Failed to load column mappings:', error);
-      }
-    };
-    loadMappings();
-  }, []);
-
-  // Beräkna summerade data när data, valda fält eller mappningar ändras
+  // Beräkna summerade data när data eller valda fält ändras
   useEffect(() => {
     if (!data || !selectedFields || selectedFields.length === 0) {
       setSummaryData([]);
@@ -281,7 +266,7 @@ const AccountView = ({ data, selectedFields }) => {
     setIsLoading(true);
     try {
       // Använd den synkrona versionen av summarizeByAccount
-      const summary = summarizeByAccount(data, selectedFields, columnMappings);
+      const summary = summarizeByAccount(data, selectedFields);
       setSummaryData(summary);
       
       // Beräkna totalsummor för alla fält
@@ -355,7 +340,7 @@ const AccountView = ({ data, selectedFields }) => {
     } finally {
       setIsLoading(false);
     }
-  }, [data, selectedFields, columnMappings]);
+  }, [data, selectedFields]);
 
   // Återställ till första sidan när data eller pageSize ändras
   useEffect(() => {

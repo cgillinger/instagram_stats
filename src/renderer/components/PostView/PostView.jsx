@@ -5,13 +5,12 @@ import { ArrowUpDown, ArrowUp, ArrowDown, ExternalLink, ChevronLeft, ChevronRigh
 import { POST_VIEW_FIELDS, getUniquePageNames } from '../../../utils/dataProcessing';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Button } from '../ui/button';
-import { 
-  readColumnMappings, 
-  getValue, 
+import {
+  getValue,
   formatValue,
   formatDate,
-  DISPLAY_NAMES 
-} from '../ColumnMappingEditor/columnMappingService';
+  DISPLAY_NAMES
+} from '@/utils/columnConfig';
 
 const ALL_ACCOUNTS = 'all_accounts';
 
@@ -36,27 +35,11 @@ const POST_VIEW_AVAILABLE_FIELDS = {
 
 const PostView = ({ data, selectedFields }) => {
   const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
-  const [columnMappings, setColumnMappings] = useState({});
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [selectedAccount, setSelectedAccount] = useState(ALL_ACCOUNTS);
   const [uniqueAccounts, setUniqueAccounts] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
-
-  // Ladda kolumnmappningar när komponenten monteras
-  useEffect(() => {
-    const loadMappings = async () => {
-      try {
-        const mappings = await readColumnMappings();
-        setColumnMappings(mappings);
-        setIsLoading(false);
-      } catch (error) {
-        console.error('Failed to load column mappings:', error);
-        setIsLoading(false);
-      }
-    };
-    loadMappings();
-  }, []);
+  const [isLoading, setIsLoading] = useState(false);
 
   // Hämta unika konton från data
   useEffect(() => {
