@@ -151,7 +151,7 @@ export default function TrendAnalysisView({ data, meta }) {
           points
         };
       });
-  }, [monthlyAccountData, effectiveSelectedAccounts, selectedMetric]);
+  }, [monthlyAccountData, selectedAccounts, selectedMetric]);
 
   // Y-axel
   const yAxisConfig = useMemo(() => {
