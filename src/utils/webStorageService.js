@@ -10,7 +10,6 @@ import { calculateMemoryUsage } from './memoryUtils';
 
 // Konstanter
 const STORAGE_KEYS = {
-  COLUMN_MAPPINGS: 'instagram_stats_column_mappings',
   PROCESSED_DATA: 'instagram_stats_processed_data',
   ACCOUNT_VIEW_DATA: 'instagram_stats_account_view',
   POST_VIEW_DATA: 'instagram_stats_post_view', // Används nu endast som fallback
@@ -266,21 +265,6 @@ const downloadExcel = async (data, filename) => {
     console.error('Excel-nedladdningsfel:', error);
     return { success: false, error: error.message };
   }
-};
-
-/**
- * Läser kolumnmappningar från localStorage eller returnerar standard
- */
-const readColumnMappings = async (defaultMappings) => {
-  const savedMappings = getConfig(STORAGE_KEYS.COLUMN_MAPPINGS);
-  return savedMappings || defaultMappings;
-};
-
-/**
- * Sparar kolumnmappningar till localStorage
- */
-const saveColumnMappings = async (mappings) => {
-  return saveConfig(STORAGE_KEYS.COLUMN_MAPPINGS, mappings);
 };
 
 /**
@@ -579,8 +563,6 @@ const openExternalLink = (url) => {
 
 export {
   STORAGE_KEYS,
-  readColumnMappings,
-  saveColumnMappings,
   handleFileUpload,
   downloadFile,
   downloadExcel,

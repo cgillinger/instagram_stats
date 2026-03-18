@@ -5,9 +5,7 @@
  * Detta gör att befintlig kod som använder window.electronAPI kan fortsätta
  * fungera i en webbläsarkontext utan Electron.
  */
-import { 
-  readColumnMappings, 
-  saveColumnMappings,
+import {
   handleFileUpload,
   downloadFile,
   downloadExcel,
@@ -17,11 +15,7 @@ import {
 /**
  * Mockad konfigurationsfil för att simulera Electron-filåtkomst
  */
-const MOCK_CONFIG = {
-  'config/column-mappings.json': JSON.stringify({
-    // Innehållet kan läsas in från localStorage vid initialisering
-  })
-};
+const MOCK_CONFIG = {};
 
 /**
  * Initierar och exponerar Electron API-emulatorn
@@ -36,38 +30,15 @@ export function initElectronApiEmulator() {
     // Asynkron metod för att läsa filer
     const readFile = async (filePath, options = {}) => {
       console.log(`Mock readFile: ${filePath}`);
-      
-      // Specialfall för kolumnmappningar
-      if (filePath === 'config/column-mappings.json') {
-        const mappings = await readColumnMappings();
-        return JSON.stringify(mappings);
-      }
-      
-      // Om vi har en mockat svar för denna filväg
       if (MOCK_CONFIG[filePath]) {
         return MOCK_CONFIG[filePath];
       }
-      
       throw new Error(`Filen finns inte: ${filePath}`);
     };
-    
+
     // Asynkron metod för att skriva filer
     const writeFile = async (filePath, content) => {
       console.log(`Mock writeFile: ${filePath}`);
-      
-      // Specialfall för kolumnmappningar
-      if (filePath === 'config/column-mappings.json') {
-        try {
-          const mappings = JSON.parse(content);
-          await saveColumnMappings(mappings);
-          return true;
-        } catch (error) {
-          console.error('Fel vid skrivning av kolumnmappningar:', error);
-          throw error;
-        }
-      }
-      
-      // Uppdatera vår mockade konfiguration
       MOCK_CONFIG[filePath] = content;
       return true;
     };
