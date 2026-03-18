@@ -127,19 +127,13 @@ export default function TrendAnalysisView({ data, meta }) {
     return { months: sortedMonths, accounts, data: grouped };
   }, [data]);
 
-  // Initialisera konton om tomt
-  const effectiveSelectedAccounts = useMemo(() => {
-    if (selectedAccounts.length > 0) return selectedAccounts;
-    return monthlyAccountData.accounts.map(a => a.id);
-  }, [selectedAccounts, monthlyAccountData.accounts]);
-
   // Generera linjedata per konto
   const chartLines = useMemo(() => {
     const { months, accounts, data: grouped } = monthlyAccountData;
     if (months.length === 0) return [];
 
     return accounts
-      .filter(a => effectiveSelectedAccounts.includes(a.id))
+      .filter(a => selectedAccounts.includes(a.id))
       .map((account, idx) => {
         const points = months.map((yearMonth, mIdx) => {
           const key = `${account.id}|${yearMonth}`;
@@ -229,17 +223,14 @@ export default function TrendAnalysisView({ data, meta }) {
   };
 
   const toggleAccount = (accountId) => {
-    if (selectedAccounts.length === 0) {
-      // All were selected; now deselect this one
-      setSelectedAccounts(accounts.map(a => a.id).filter(id => id !== accountId));
-    } else if (selectedAccounts.includes(accountId)) {
+    if (selectedAccounts.includes(accountId)) {
       setSelectedAccounts(selectedAccounts.filter(id => id !== accountId));
     } else {
       setSelectedAccounts([...selectedAccounts, accountId]);
     }
   };
 
-  const selectAllAccounts = () => setSelectedAccounts([]);
+  const selectAllAccounts = () => setSelectedAccounts(accounts.map(a => a.id));
   const deselectAllAccounts = () => setSelectedAccounts([]);
 
   return (
@@ -253,63 +244,60 @@ export default function TrendAnalysisView({ data, meta }) {
         )}
       </CardHeader>
       <CardContent>
-        <div className="flex gap-6">
-          {/* Vänster panel: kontoval och metrikal */}
-          <div className="w-64 flex-shrink-0 space-y-4">
-            {/* Metrik */}
-            <div>
-              <h3 className="font-semibold text-sm mb-2">Välj mätvärde</h3>
-              <div className="space-y-1">
-                {Object.entries(TREND_METRICS).map(([key, label]) => (
-                  <label key={key} className="flex items-center space-x-2 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="metric"
-                      value={key}
-                      checked={selectedMetric === key}
-                      onChange={() => setSelectedMetric(key)}
-                      className="accent-blue-600"
-                    />
-                    <span className="text-sm">{label}</span>
-                  </label>
-                ))}
-              </div>
+        {/* Övre panel: kontoval och metrikval sida vid sida */}
+        <div className="flex gap-6 mb-6">
+          {/* Konton */}
+          <div className="flex-1">
+            <div className="flex justify-between items-center mb-2">
+              <h3 className="font-semibold text-sm">
+                Välj konton ({selectedAccounts.length} valda)
+              </h3>
+              <button
+                onClick={selectedAccounts.length === accounts.length ? deselectAllAccounts : selectAllAccounts}
+                className="text-xs text-blue-600 hover:underline"
+              >
+                {selectedAccounts.length === accounts.length ? 'Avmarkera alla' : 'Välj alla'}
+              </button>
             </div>
-
-            {/* Konton */}
-            <div>
-              <div className="flex justify-between items-center mb-2">
-                <h3 className="font-semibold text-sm">Konton</h3>
-                <button
-                  onClick={effectiveSelectedAccounts.length === accounts.length ? deselectAllAccounts : selectAllAccounts}
-                  className="text-xs text-blue-600 hover:underline"
-                >
-                  {selectedAccounts.length === 0 ? 'Avmarkera alla' : 'Välj alla'}
-                </button>
-              </div>
-              <div className="space-y-1 max-h-48 overflow-y-auto">
-                {accounts.map((account, idx) => (
-                  <label key={account.id} className="flex items-center space-x-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={effectiveSelectedAccounts.includes(account.id)}
-                      onChange={() => toggleAccount(account.id)}
-                      className="accent-blue-600"
-                    />
-                    <span
-                      className="inline-block w-3 h-3 rounded-full flex-shrink-0"
-                      style={{ backgroundColor: CHART_COLORS[idx % CHART_COLORS.length] }}
-                    />
-                    <span className="text-sm truncate">{account.name}</span>
-                  </label>
-                ))}
-              </div>
+            <div className="space-y-1 max-h-48 overflow-y-auto border rounded p-2">
+              {accounts.map((account) => (
+                <label key={account.id} className="flex items-center space-x-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={selectedAccounts.includes(account.id)}
+                    onChange={() => toggleAccount(account.id)}
+                    className="accent-blue-600"
+                  />
+                  <span className="text-sm truncate">{account.name}</span>
+                </label>
+              ))}
             </div>
           </div>
 
-          {/* Diagram */}
-          <div className="flex-1 min-w-0">
-            {effectiveSelectedAccounts.length === 0 ? (
+          {/* Metrik */}
+          <div className="flex-1">
+            <h3 className="font-semibold text-sm mb-2">Välj datapunkt att analysera</h3>
+            <div className="space-y-1 max-h-48 overflow-y-auto border rounded p-2">
+              {Object.entries(TREND_METRICS).map(([key, label]) => (
+                <label key={key} className="flex items-center space-x-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="metric"
+                    value={key}
+                    checked={selectedMetric === key}
+                    onChange={() => setSelectedMetric(key)}
+                    className="accent-blue-600"
+                  />
+                  <span className="text-sm">{label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Diagram */}
+        <div className="flex-1 min-w-0">
+            {selectedAccounts.length === 0 ? (
               <div className="flex items-center justify-center h-64 text-muted-foreground">
                 Välj konton för att visa trenddiagram
               </div>
@@ -441,7 +429,6 @@ export default function TrendAnalysisView({ data, meta }) {
               </div>
             )}
           </div>
-        </div>
       </CardContent>
     </Card>
   );
