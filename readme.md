@@ -2,6 +2,8 @@
 
 Webbapplikation för att analysera Instagram-statistik från CSV-filer exporterade via Meta Business Suite.
 
+> Det här är ett personligt hobbyprojekt som jag byggt för eget bruk och lagt upp ifall det är till nytta för någon annan. Jag jobbar på det på fritiden, så issues och PR:ar är välkomna men svar kan dröja. Använd på egen risk.
+
 ## Funktioner
 
 - **Multi-CSV-uppladdning**: Ladda upp flera CSV-filer samtidigt via drag-and-drop eller filväljare. Filerna bearbetas sekventiellt med progress-indikator per fil. Du kan ta bort enskilda filer, rensa alla, eller försöka igen med misslyckade filer.
